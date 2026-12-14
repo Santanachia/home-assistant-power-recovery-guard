@@ -1,0 +1,91 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Configure Power Recovery Guard",
+        "description": "Choose a UPS status sensor and the lights, devices, or areas to protect.",
+        "data": {
+          "name": "Name",
+          "ups_entity": "UPS status",
+          "target": "Protected lights",
+          "default_behavior": "Default behavior",
+          "recovery_delay": "Recovery delay"
+        },
+        "data_description": {
+          "ups_entity": "Accepts raw NUT status data such as OB/OL and readable states such as Online/On battery.",
+          "target": "Select entities, complete devices, areas, floors, or labels containing lights.",
+          "default_behavior": "Applied to lights without a native Power-on behavior option."
+        }
+      }
+    },
+    "error": {
+      "invalid_target": "Select at least one light target."
+    },
+    "abort": {
+      "single_instance_allowed": "Power Recovery Guard is already configured. Use its options to change protected targets."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Power Recovery Guard options",
+        "menu_options": {
+          "defaults": "Configure defaults"
+        }
+      },
+      "defaults": {
+        "title": "Configure defaults",
+        "data": {
+          "name": "Name",
+          "ups_entity": "UPS status",
+          "target": "Protected lights",
+          "default_behavior": "Default behavior",
+          "recovery_delay": "Recovery delay"
+        }
+      }
+    }
+  },
+  "entity": {
+    "select": {
+      "management": {
+        "name": "Management",
+        "state": {
+          "auto": "Automatic",
+          "managed": "Manage this light",
+          "ignored": "Ignore this light"
+        }
+      },
+      "behavior": {
+        "name": "Power-on behavior",
+        "state": {
+          "off": "Off",
+          "on": "On",
+          "previous": "Previous state"
+        }
+      }
+    }
+  },
+  "selector": {
+    "default_behavior": {
+      "options": {
+        "off": "Off",
+        "on": "On",
+        "previous": "Previous state"
+      }
+    },
+    "behavior": {
+      "options": {
+        "off": "Off",
+        "on": "On",
+        "previous": "Previous state"
+      }
+    },
+    "management": {
+      "options": {
+        "auto": "Automatic",
+        "managed": "Manage this light",
+        "ignored": "Ignore this light"
+      }
+    }
+  }
+}

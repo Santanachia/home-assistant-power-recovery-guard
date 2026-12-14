@@ -1,0 +1,26 @@
+"""Constants for Power Recovery Guard."""
+
+DOMAIN = "power_recovery_guard"
+
+CONF_UPS_ENTITY = "ups_entity"
+CONF_TARGET = "target"
+CONF_DEFAULT_BEHAVIOR = "default_behavior"
+CONF_RECOVERY_DELAY = "recovery_delay"
+CONF_DEVICE_OVERRIDES = "device_overrides"
+CONF_MANAGEMENT = "management"
+CONF_BEHAVIOR = "behavior"
+
+BEHAVIOR_OFF = "off"
+BEHAVIOR_ON = "on"
+BEHAVIOR_PREVIOUS = "previous"
+BEHAVIOR_OPTIONS = [BEHAVIOR_OFF, BEHAVIOR_ON, BEHAVIOR_PREVIOUS]
+
+MANAGEMENT_AUTO = "auto"
+MANAGEMENT_MANAGED = "managed"
+MANAGEMENT_IGNORED = "ignored"
+MANAGEMENT_OPTIONS = [MANAGEMENT_AUTO, MANAGEMENT_MANAGED, MANAGEMENT_IGNORED]
+
+DEFAULT_NAME = "Power Recovery Guard"
+DEFAULT_RECOVERY_DELAY = 120
+
+STORAGE_VERSION = 1
