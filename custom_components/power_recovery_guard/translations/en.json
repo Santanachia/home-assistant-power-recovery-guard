@@ -44,20 +44,14 @@
   },
   "entity": {
     "select": {
-      "management": {
-        "name": "Management",
-        "state": {
-          "auto": "Automatic",
-          "managed": "Manage this light",
-          "ignored": "Ignore this light"
-        }
-      },
       "behavior": {
         "name": "Power-on behavior",
         "state": {
+          "default": "Default",
           "off": "Off",
           "on": "On",
-          "previous": "Previous state"
+          "previous": "Previous state",
+          "ignored": "Ignore"
         }
       }
     }
@@ -68,20 +62,6 @@
         "off": "Off",
         "on": "On",
         "previous": "Previous state"
-      }
-    },
-    "behavior": {
-      "options": {
-        "off": "Off",
-        "on": "On",
-        "previous": "Previous state"
-      }
-    },
-    "management": {
-      "options": {
-        "auto": "Automatic",
-        "managed": "Manage this light",
-        "ignored": "Ignore this light"
       }
     }
   }

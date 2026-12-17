@@ -25,6 +25,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     }
 
     async def async_setup_platforms() -> None:
+        manager.cleanup_stale_entities()
         await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
         await asyncio.sleep(0)
         await manager.async_attach_select_entities()
@@ -64,4 +65,10 @@ async def _async_update_listener(
     hass: HomeAssistant, entry: ConfigEntry
 ) -> None:
     """Reload the integration after options change."""
+    data = hass.data.get(DOMAIN, {}).get(entry.entry_id)
+    if data is not None:
+        manager: PowerRecoveryGuardManager = data[DATA_MANAGER]
+        if manager.suppress_reload:
+            manager.suppress_reload = False
+            return
     await hass.config_entries.async_reload(entry.entry_id)

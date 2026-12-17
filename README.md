@@ -12,10 +12,9 @@ per-device power recovery policies.
 - Supports raw NUT UPS states such as `OB` and `OL`, and readable states such
   as `On battery` and `Online`.
 - Expands light groups to their physical member devices.
-- Adds `Management` and `Power-on behavior` controls directly to each source
-  device.
-- Automatically skips devices that expose a native Power-on behavior option.
-- Supports `Off`, `On`, and `Previous state` recovery policies.
+- Adds a `Power-on behavior` control directly to each light device that does
+  not already expose an enabled native Power-on behavior option.
+- Supports `Default`, `Off`, `On`, `Previous state`, and `Ignore` per device.
 - Persists the pre-outage light state across Home Assistant restarts.
 - Allows a configurable delay after the UPS returns to mains power.
 
@@ -51,16 +50,19 @@ Only one Power Recovery Guard configuration entry is allowed.
 
 ## Per-device controls
 
-Open a protected light's device page. The integration adds:
+Devices that already expose an enabled native `Power-on behavior` entity are
+skipped automatically and receive no duplicate entities. If a device's native
+setting does not work reliably in firmware, disable its native `select` entity
+in Home Assistant and Power Recovery Guard will take over automatically.
 
-- **Management**
-  - `Automatic`: skip the light if it has a native Power-on behavior setting.
-  - `Manage this light`: always apply the selected policy.
-  - `Ignore this light`: never modify this light.
-- **Power-on behavior**
-  - `Off`
-  - `On`
-  - `Previous state`
+For every other protected light device, open its device page to configure
+**Power-on behavior**:
+
+- `Default`: use the integration's configured default behavior
+- `Off`: turn the light off after recovery
+- `On`: turn the light on after recovery
+- `Previous state`: restore the pre-outage state
+- `Ignore`: never modify this light
 
 For `Previous state`, brightness and supported color attributes are restored
 when the light was on before the outage.

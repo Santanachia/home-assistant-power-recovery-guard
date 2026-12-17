@@ -19,7 +19,7 @@ from homeassistant.components.light import (
     SERVICE_TURN_ON,
 )
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import ATTR_ENTITY_ID, STATE_OFF, STATE_ON
+from homeassistant.const import ATTR_ENTITY_ID, CONF_ENTITIES, STATE_OFF, STATE_ON
 from homeassistant.core import CALLBACK_TYPE, Event, HomeAssistant, State, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr, entity_registry as er, group
@@ -33,19 +33,21 @@ from homeassistant.helpers.target import (
 )
 
 from .const import (
+    BEHAVIOR_DEFAULT,
+    BEHAVIOR_IGNORED,
     BEHAVIOR_OFF,
     BEHAVIOR_ON,
+    BEHAVIOR_OPTIONS,
     BEHAVIOR_PREVIOUS,
+    CONF_BEHAVIOR,
     CONF_DEFAULT_BEHAVIOR,
     CONF_DEVICE_OVERRIDES,
     CONF_RECOVERY_DELAY,
     CONF_TARGET,
     CONF_UPS_ENTITY,
     DEFAULT_RECOVERY_DELAY,
+    DEVICE_BEHAVIOR_OPTIONS,
     DOMAIN,
-    MANAGEMENT_AUTO,
-    MANAGEMENT_IGNORED,
-    MANAGEMENT_MANAGED,
     STORAGE_VERSION,
 )
 
@@ -92,6 +94,8 @@ class PowerRecoveryGuardManager:
         self._snapshots: dict[str, dict[str, Any]] = {}
         self._recovery_cancel: CALLBACK_TYPE | None = None
         self._tasks: set[Any] = set()
+        self._active_spec_keys: set[str] | None = None
+        self.suppress_reload = False
 
     async def async_setup(self) -> None:
         """Set up listeners and restore state."""
@@ -129,6 +133,12 @@ class PowerRecoveryGuardManager:
                 self.hass,
                 self.options[CONF_UPS_ENTITY],
                 self._handle_ups_state_change,
+            )
+        )
+        self._unsubscribe.append(
+            self.hass.bus.async_listen(
+                er.EVENT_ENTITY_REGISTRY_UPDATED,
+                self._handle_entity_registry_update,
             )
         )
 
@@ -276,9 +286,12 @@ class PowerRecoveryGuardManager:
             await self._call_light_service(SERVICE_TURN_ON, entity_id)
             return
 
-        if behavior == BEHAVIOR_PREVIOUS and not direct_recovery:
+        if behavior == BEHAVIOR_PREVIOUS:
             snapshot = self._snapshots.get(entity_id)
             if snapshot is None:
+                if direct_recovery:
+                    # No outage in progress, so there is nothing to restore.
+                    return
                 _LOGGER.warning(
                     "No previous state is available for %s; keeping it off",
                     entity_id,
@@ -295,24 +308,21 @@ class PowerRecoveryGuardManager:
 
     def _effective_behavior(self, entity_id: str) -> tuple[str, bool]:
         """Return behavior and management state for a light."""
-        native_behavior = self._has_native_power_on_behavior(entity_id)
-        key = self._override_key(entity_id)
-        override = self.options.get(CONF_DEVICE_OVERRIDES, {}).get(key, {})
-        management = override.get("management", MANAGEMENT_AUTO)
-        behavior = override.get(
-            "behavior",
-            self.options.get(CONF_DEFAULT_BEHAVIOR, BEHAVIOR_OFF),
-        )
-        if management == MANAGEMENT_IGNORED:
-            return behavior, False
-        if management == MANAGEMENT_AUTO and native_behavior:
-            return behavior, False
-        if management == MANAGEMENT_MANAGED:
-            return behavior, True
-        return behavior, not native_behavior
+        if self._has_native_power_on_behavior(entity_id):
+            return BEHAVIOR_OFF, False
+
+        choice = self.get_device_behavior(self._override_key(entity_id))
+        if choice == BEHAVIOR_IGNORED:
+            return BEHAVIOR_IGNORED, False
+        if choice == BEHAVIOR_DEFAULT:
+            return (
+                self.options.get(CONF_DEFAULT_BEHAVIOR, BEHAVIOR_OFF),
+                True,
+            )
+        return choice, True
 
     def _has_native_power_on_behavior(self, entity_id: str) -> bool:
-        """Return whether the light's device exposes a native behavior select."""
+        """Return whether the light's device exposes an enabled native select."""
         registry = er.async_get(self.hass)
         light_entry = registry.async_get(entity_id)
         if light_entry is None or light_entry.device_id is None:
@@ -321,7 +331,12 @@ class PowerRecoveryGuardManager:
         for entry in registry.entities.get_entries_for_device_id(
             light_entry.device_id
         ):
-            if not entry.entity_id.startswith("select."):
+            # Ignore disabled entities and this integration's own selects.
+            if (
+                entry.platform == DOMAIN
+                or entry.disabled_by is not None
+                or not entry.entity_id.startswith("select.")
+            ):
                 continue
             metadata = " ".join(
                 str(value or "")
@@ -365,11 +380,10 @@ class PowerRecoveryGuardManager:
         )
         while pending:
             entity_id = pending.pop()
-            state = self.hass.states.get(entity_id)
             members = (
-                state.attributes.get(ATTR_ENTITY_ID)
-                if state is not None and entity_id.startswith("light.")
-                else None
+                self._light_group_members(entity_id)
+                if entity_id.startswith("light.")
+                else []
             )
             if members:
                 pending.extend(
@@ -382,13 +396,31 @@ class PowerRecoveryGuardManager:
                 expanded.add(entity_id)
         return expanded
 
+    def _light_group_members(self, entity_id: str) -> list[str]:
+        """Return the members of a light group, or an empty list."""
+        state = self.hass.states.get(entity_id)
+        if state is not None and (members := state.attributes.get(ATTR_ENTITY_ID)):
+            return list(members)
+
+        # An unavailable group has no members attribute, so use its configuration.
+        entry = er.async_get(self.hass).async_get(entity_id)
+        if entry is None or entry.platform != "group" or not entry.config_entry_id:
+            return []
+        config_entry = self.hass.config_entries.async_get_entry(entry.config_entry_id)
+        if config_entry is None:
+            return []
+        return list(config_entry.options.get(CONF_ENTITIES, []))
+
     def device_specs(self) -> list[dict[str, Any]]:
-        """Return discovered logical devices and their light entities."""
+        """Return managed logical devices that lack a native power-on select."""
         registry = er.async_get(self.hass)
         device_registry = dr.async_get(self.hass)
         specs: dict[str, dict[str, Any]] = {}
 
         for entity_id in sorted(self._expanded_lights()):
+            if self._has_native_power_on_behavior(entity_id):
+                continue
+
             entry = registry.async_get(entity_id)
             if entry is not None and entry.device_id is not None:
                 key = f"device:{entry.device_id}"
@@ -418,35 +450,60 @@ class PowerRecoveryGuardManager:
 
         return [specs[key] for key in sorted(specs)]
 
-    async def async_set_device_option(
-        self, key: str, option: str, value: str
-    ) -> None:
-        """Persist a per-device option."""
-        overrides = {
-            **self.options.get(CONF_DEVICE_OVERRIDES, {}),
-            key: {
-                **self.options.get(CONF_DEVICE_OVERRIDES, {}).get(key, {}),
-                option: value,
-            },
-        }
+    def get_device_behavior(self, key: str) -> str:
+        """Read a per-device behavior option."""
+        raw = self.options.get(CONF_DEVICE_OVERRIDES, {}).get(key)
+        if isinstance(raw, str) and raw in DEVICE_BEHAVIOR_OPTIONS:
+            return raw
+        if isinstance(raw, Mapping):
+            if raw.get("management") == BEHAVIOR_IGNORED:
+                return BEHAVIOR_IGNORED
+            behavior = raw.get(CONF_BEHAVIOR)
+            if isinstance(behavior, str) and behavior in BEHAVIOR_OPTIONS:
+                return behavior
+        return BEHAVIOR_DEFAULT
+
+    async def async_set_device_behavior(self, key: str, value: str) -> None:
+        """Persist a per-device behavior option."""
+        overrides = dict(self.options.get(CONF_DEVICE_OVERRIDES, {}))
+        if value == BEHAVIOR_DEFAULT:
+            overrides.pop(key, None)
+        else:
+            overrides[key] = value
         options = {**self.options, CONF_DEVICE_OVERRIDES: overrides}
         self.options = options
-        self.hass.config_entries.async_update_entry(self.entry, options=options)
+        self.suppress_reload = True
+        if not self.hass.config_entries.async_update_entry(
+            self.entry, options=options
+        ):
+            self.suppress_reload = False
+
+    @callback
+    def cleanup_stale_entities(self) -> None:
+        """Remove obsolete or native-covered select entities from registry."""
+        entity_registry = er.async_get(self.hass)
+        valid_unique_ids = {
+            f"{self.entry.entry_id}:{spec['key']}:{CONF_BEHAVIOR}"
+            for spec in self.device_specs()
+        }
+        for entity in list(
+            er.async_entries_for_config_entry(
+                entity_registry, self.entry.entry_id
+            )
+        ):
+            if (
+                entity.platform == DOMAIN
+                and entity.unique_id not in valid_unique_ids
+            ):
+                entity_registry.async_remove(entity.entity_id)
 
     async def async_attach_select_entities(self) -> None:
         """Attach PRG selects to source devices and remove old virtual devices."""
+        self.cleanup_stale_entities()
         entity_registry = er.async_get(self.hass)
         device_registry = dr.async_get(self.hass)
-        valid_unique_ids = {
-            f"{self.entry.entry_id}:{spec['key']}:{option}"
-            for spec in self.device_specs()
-            for option in ("management", "behavior")
-        }
-        for entity in er.async_entries_for_config_entry(
-            entity_registry, self.entry.entry_id
-        ):
-            if entity.platform == DOMAIN and entity.unique_id not in valid_unique_ids:
-                entity_registry.async_remove(entity.entity_id)
+        specs = self.device_specs()
+        self._active_spec_keys = {spec["key"] for spec in specs}
 
         virtual_devices = {
             device.id
@@ -460,25 +517,24 @@ class PowerRecoveryGuardManager:
 
         for _attempt in range(5):
             pending = False
-            for spec in self.device_specs():
+            for spec in specs:
                 source_device = spec.get("device_entry")
                 if source_device is None:
                     continue
-                for option in ("management", "behavior"):
-                    unique_id = (
-                        f"{self.entry.entry_id}:{spec['key']}:{option}"
+                unique_id = (
+                    f"{self.entry.entry_id}:{spec['key']}:{CONF_BEHAVIOR}"
+                )
+                entity_id = entity_registry.async_get_entity_id(
+                    "select", DOMAIN, unique_id
+                )
+                if entity_id is None:
+                    pending = True
+                    continue
+                entry = entity_registry.async_get(entity_id)
+                if entry is not None and entry.device_id != source_device.id:
+                    entity_registry.async_update_entity(
+                        entity_id, device_id=source_device.id
                     )
-                    entity_id = entity_registry.async_get_entity_id(
-                        "select", DOMAIN, unique_id
-                    )
-                    if entity_id is None:
-                        pending = True
-                        continue
-                    entry = entity_registry.async_get(entity_id)
-                    if entry is not None and entry.device_id != source_device.id:
-                        entity_registry.async_update_entity(
-                            entity_id, device_id=source_device.id
-                        )
             if not pending:
                 break
             await asyncio.sleep(0.1)
@@ -489,15 +545,29 @@ class PowerRecoveryGuardManager:
             if device_registry.async_get(device_id) is not None:
                 device_registry.async_remove_device(device_id)
 
-    def async_get_device_option(self, key: str, option: str) -> str:
-        """Read a per-device option."""
-        override = self.options.get(CONF_DEVICE_OVERRIDES, {}).get(key, {})
-        if option == "management":
-            return override.get(option, MANAGEMENT_AUTO)
-        return override.get(
-            option,
-            self.options.get(CONF_DEFAULT_BEHAVIOR, BEHAVIOR_OFF),
-        )
+    @callback
+    def _handle_entity_registry_update(
+        self, event: Event[er.EventEntityRegistryUpdatedData]
+    ) -> None:
+        """Reload if a device's native power-on select is enabled or disabled."""
+        if self._active_spec_keys is None:
+            return
+        entity_id = event.data["entity_id"]
+        if not entity_id.startswith("select."):
+            return
+        entry = er.async_get(self.hass).async_get(entity_id)
+        if entry is not None and entry.platform == DOMAIN:
+            return
+        if (
+            event.data["action"] == "update"
+            and "disabled_by" not in event.data["changes"]
+            and "device_id" not in event.data["changes"]
+        ):
+            return
+        current_keys = {spec["key"] for spec in self.device_specs()}
+        if current_keys != self._active_spec_keys:
+            self._active_spec_keys = current_keys
+            self.hass.config_entries.async_schedule_reload(self.entry.entry_id)
 
     @staticmethod
     def _snapshot_states(

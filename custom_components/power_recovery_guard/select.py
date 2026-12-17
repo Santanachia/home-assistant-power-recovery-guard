@@ -11,11 +11,9 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from . import DATA_MANAGER
 from .const import (
-    BEHAVIOR_OPTIONS,
     CONF_BEHAVIOR,
-    CONF_MANAGEMENT,
+    DEVICE_BEHAVIOR_OPTIONS,
     DOMAIN,
-    MANAGEMENT_OPTIONS,
 )
 from .manager import PowerRecoveryGuardManager
 
@@ -29,41 +27,30 @@ async def async_setup_entry(
     manager: PowerRecoveryGuardManager = hass.data[DOMAIN][entry.entry_id][
         DATA_MANAGER
     ]
-    entities: list[SelectEntity] = []
-    for spec in manager.device_specs():
-        for option_key, options in (
-            (CONF_MANAGEMENT, MANAGEMENT_OPTIONS),
-            (CONF_BEHAVIOR, BEHAVIOR_OPTIONS),
-        ):
-            entities.append(
-                PowerRecoveryGuardSelect(
-                    manager, spec, option_key, options
-                )
-            )
-    async_add_entities(entities)
+    async_add_entities(
+        PowerRecoveryGuardSelect(manager, spec)
+        for spec in manager.device_specs()
+    )
 
 
 class PowerRecoveryGuardSelect(SelectEntity):
-    """Configure one protected device."""
+    """Configure power-on behavior for one protected device."""
 
     _attr_has_entity_name = True
     _attr_entity_category = EntityCategory.CONFIG
+    _attr_options = DEVICE_BEHAVIOR_OPTIONS
+    _attr_translation_key = CONF_BEHAVIOR
 
     def __init__(
         self,
         manager: PowerRecoveryGuardManager,
         spec: dict[str, Any],
-        option_key: str,
-        options: list[str],
     ) -> None:
         """Initialize a select entity."""
         self._manager = manager
         self._spec = spec
-        self._option_key = option_key
-        self._attr_options = options
-        self._attr_translation_key = option_key
         self._attr_unique_id = (
-            f"{manager.entry.entry_id}:{spec['key']}:{option_key}"
+            f"{manager.entry.entry_id}:{spec['key']}:{CONF_BEHAVIOR}"
         )
         if spec.get("device_entry") is not None:
             self.device_entry = spec["device_entry"]
@@ -76,21 +63,16 @@ class PowerRecoveryGuardSelect(SelectEntity):
             )
         self._attr_extra_state_attributes = {
             "source_entities": spec["entity_ids"],
-            "native_power_on_behavior": any(
-                manager._has_native_power_on_behavior(entity_id)
-                for entity_id in spec["entity_ids"]
-            ),
         }
 
     @property
     def current_option(self) -> str:
         """Return the current option."""
-        return self._manager.async_get_device_option(
-            self._spec["key"], self._option_key
-        )
+        return self._manager.get_device_behavior(self._spec["key"])
 
     async def async_select_option(self, option: str) -> None:
         """Persist the selected option."""
-        await self._manager.async_set_device_option(
-            self._spec["key"], self._option_key, option
+        await self._manager.async_set_device_behavior(
+            self._spec["key"], option
         )
+        self.async_write_ha_state()
